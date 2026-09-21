@@ -2,7 +2,7 @@
 
 Contexto para retomar exactamente donde quedó la sesión. Plan completo: `docs/superpowers/plans/2026-07-28-entrenamiento-widgets.md` (16 tasks). Spec de diseño: `docs/superpowers/specs/2026-07-28-entrenamiento-widgets-design.md`.
 
-## Estado: Tasks 1-15 (parte automatizable) completos. Falta Task 15 (parte manual en iPhone) + Task 16.
+## Estado: CERRADO (2026-08-01). Tasks 1-16 completas — nada pendiente.
 
 ### Backend — deployado y verificado en producción
 - `health.carlos-cb4.workers.dev` (repo `Personal/Agents/Health/health-worker/`, ahora versionado en git — no lo estaba antes de esta sesión):

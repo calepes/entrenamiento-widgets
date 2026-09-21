@@ -1,6 +1,6 @@
 // Variables used by Scriptable.
 // These must be at the very top of the file. Do not edit.
-// icon-color: green; icon-glyph: table-tennis;
+// icon-color: green; icon-glyph: magic;
 
 /*************************************************
  * AÑO — PADEL · heatmap semanal del AÑO CALENDARIO en curso
@@ -134,89 +134,115 @@ function levelColorFor(count) {
   return LEVEL_3;
 }
 
-// ================= DRAW =================
-function draw(weekCounts, isCache) {
-  const scale = 3; // nitidez en pantallas retina
-  const W = 155 * scale;
-  const H = 155 * scale;
-  const PAD = 13 * scale;
+// ================= GRID (stacks nativos) =================
+// Reescrito de DrawContext (imagen única) a ListWidget/WidgetStack nativos
+// el 2026-07-30: una imagen de DrawContext queda "horneada" al modo que
+// estaba activo cuando Scriptable corrió el script — no se re-adapta sola
+// cuando cambia el modo del sistema, solo en el próximo refresh que decide
+// iOS. Con elementos nativos (backgroundColor, no backgroundImage) el color
+// lo resuelve el propio renderer del widget en cada momento, igual que ya
+// pasaba con el texto de Mes Combinado.
+const GRID_PAD = 13;
+const GRID_COLS = 8;
+const GRID_ROWS = 7;
+const GRID_GAP = 2;
+const GRID_TOP_OFFSET = 20; // espacio reservado arriba para el título
+const CANVAS = 155;
 
-  const ctx = new DrawContext();
-  ctx.size = new Size(W, H);
-  ctx.opaque = true;
+const gridWidth = CANVAS - GRID_PAD * 2;
+const gridHeight = CANVAS - GRID_PAD - GRID_TOP_OFFSET - GRID_PAD;
+const CELL_W = (gridWidth - GRID_GAP * (GRID_COLS - 1)) / GRID_COLS;
+const CELL_H = (gridHeight - GRID_GAP * (GRID_ROWS - 1)) / GRID_ROWS;
+const CELL_SIZE = new Size(CELL_W, CELL_H);
 
-  ctx.setFillColor(BG_COLOR);
-  ctx.fillRect(new Rect(0, 0, W, H));
+// contorno de la semana actual: borde nativo del stack (borderWidth/
+// borderColor), no un halo armado a mano con stacks anidados — la primera
+// versión (3 capas con padding) dejaba un centro de relleno visible de
+// apenas ~9×9pt dentro de una celda de ~14×14pt y se leía como un bloque
+// sólido, no como un marco (reportado por Cal en captura real)
+const RING_COLOR = Color.dynamic(new Color("#0F1115", 0.9), new Color("#F5F5F7", 0.92));
+const RING_WIDTH = 1.6;
 
-  ctx.setFont(Font.boldSystemFont(12 * scale));
-  ctx.setTextColor(TITLE_COLOR);
-  ctx.drawText(TITLE, new Point(PAD, PAD));
-
-  if (isCache) {
-    const dotSize = 5 * scale;
-    ctx.setFillColor(CACHE_DOT_COLOR);
-    ctx.fillEllipse(new Rect(W - PAD - dotSize, PAD + 2 * scale, dotSize, dotSize));
+function buildCell(rowStack, w, weekCounts) {
+  if (w >= TOTAL_WEEKS) {
+    // fin de año (52 vs 53 semanas): celda vacía que igual reserva su lugar
+    const empty = rowStack.addStack();
+    empty.size = CELL_SIZE;
+    return;
   }
 
-  const cols = 8;
-  const rows = 7;
-  const gridTop = PAD + 20 * scale;
-  const gridWidth = W - PAD * 2;
-  const gridHeight = H - gridTop - PAD;
-  const gap = 2 * scale;
-  const cellW = (gridWidth - gap * (cols - 1)) / cols;
-  const cellH = (gridHeight - gap * (rows - 1)) / rows;
+  const mIdx = monthOfWeek(w);
+  const isFirstOfMonth = w === 0 || monthOfWeek(w - 1) !== mIdx;
+  const isFuture = w > CURRENT_WEEK;
+  const isCurrentWeek = w === CURRENT_WEEK;
+  const activityColor = levelColorFor(weekCounts[w]);
+  const emptyColor = isFuture
+    ? (mIdx % 2 === 0 ? FUTURE_A : FUTURE_B)
+    : (mIdx % 2 === 0 ? EMPTY_A : EMPTY_B);
+  const fill = activityColor ?? emptyColor;
 
-  // orden de lectura tipo texto: semana 1 arriba a la izquierda, se avanza
-  // de izquierda a derecha y se baja de fila en fila hasta la última semana
-  // del año abajo a la derecha (antes se llenaba columna por columna hacia
-  // abajo y luego se saltaba a la derecha, que se leía al revés)
-  for (let w = 0; w < TOTAL_WEEKS; w++) {
-    const row = Math.floor(w / cols);
-    const col = w % cols;
-    const x = PAD + col * (cellW + gap);
-    const y = gridTop + row * (cellH + gap);
+  const cell = rowStack.addStack();
+  cell.size = CELL_SIZE;
+  cell.backgroundColor = fill;
+  cell.layoutVertically();
+  cell.centerAlignContent();
+  if (isCurrentWeek) {
+    cell.cornerRadius = 3;
+    cell.borderWidth = RING_WIDTH;
+    cell.borderColor = RING_COLOR;
+  }
+  const textTarget = cell;
+  const textCellHeight = CELL_H;
 
-    // mes calculado de la fecha real de la semana, no de bloques fijos
-    const mIdx = monthOfWeek(w);
-    const isFirstOfMonth = w === 0 || monthOfWeek(w - 1) !== mIdx;
-    const isFuture = w > CURRENT_WEEK;
-    const activityColor = levelColorFor(weekCounts[w]);
-    const emptyColor = isFuture
-      ? (mIdx % 2 === 0 ? FUTURE_A : FUTURE_B)
-      : (mIdx % 2 === 0 ? EMPTY_A : EMPTY_B);
-    const fill = activityColor ?? emptyColor;
+  if (isFirstOfMonth) {
+    // inicial del mes a escala de la celda + centrada con centerAlignText()
+    // (funciona porque el stack contenedor es más ancho que la letra — ver
+    // skill de Scriptable, sección de alineación de texto)
+    const fontSize = textCellHeight * 0.66;
+    const t = textTarget.addText(MONTH_INITIALS[mIdx]);
+    t.font = Font.boldSystemFont(fontSize);
+    t.textColor = MONTH_MARK_COLOR;
+    t.centerAlignText();
+  }
+}
 
-    ctx.setFillColor(fill);
-    ctx.fillRect(new Rect(x, y, cellW, cellH));
-
-    if (isFirstOfMonth) {
-      // inicial del mes a escala de la celda (antes era fija y diminuta,
-      // 5pt, y quedaba pegada a la esquina): se dimensiona como fracción
-      // del alto de celda y se centra en ella con drawTextInRect
-      const fontSize = cellH * 0.66;
-      ctx.setFont(Font.boldSystemFont(fontSize));
-      ctx.setTextColor(MONTH_MARK_COLOR);
-      ctx.setTextAlignedCenter();
-      // el rect se desplaza para que la línea de texto quede centrada
-      // verticalmente dentro de la celda (drawTextInRect alinea arriba)
-      const textY = y + (cellH - fontSize * 1.2) / 2;
-      ctx.drawTextInRect(MONTH_INITIALS[mIdx], new Rect(x, textY, cellW, cellH));
+function buildGrid(widget, weekCounts) {
+  for (let r = 0; r < GRID_ROWS; r++) {
+    const rowStack = widget.addStack();
+    rowStack.layoutHorizontally();
+    rowStack.spacing = GRID_GAP;
+    for (let c = 0; c < GRID_COLS; c++) {
+      buildCell(rowStack, r * GRID_COLS + c, weekCounts);
     }
+    if (r < GRID_ROWS - 1) widget.addSpacer(GRID_GAP);
   }
-
-  return ctx.getImage();
 }
 
 // ================= MAIN =================
 const widget = new ListWidget();
+widget.backgroundColor = BG_COLOR;
+widget.setPadding(GRID_PAD, GRID_PAD, GRID_PAD, GRID_PAD);
 
 try {
   const { days, isCache } = await loadDays();
   const weekCounts = aggregateByWeek(days);
-  widget.backgroundImage = draw(weekCounts, isCache);
+
+  const headerRow = widget.addStack();
+  headerRow.layoutHorizontally();
+  const titleText = headerRow.addText(TITLE);
+  titleText.font = Font.boldSystemFont(12);
+  titleText.textColor = TITLE_COLOR;
+  if (isCache) {
+    headerRow.addSpacer();
+    const dot = headerRow.addStack();
+    dot.size = new Size(5, 5);
+    dot.cornerRadius = 2.5;
+    dot.backgroundColor = CACHE_DOT_COLOR;
+  }
+
+  widget.addSpacer(GRID_TOP_OFFSET - 14); // 14 ≈ alto de línea del título a 12pt
+  buildGrid(widget, weekCounts);
 } catch (e) {
-  widget.backgroundColor = BG_COLOR;
   const title = widget.addText("⚠️ Error de datos");
   title.font = Font.semiboldSystemFont(13);
   title.textColor = Color.red();
