@@ -18,6 +18,7 @@ const ACCENT_RACQUET  = Color.dynamic(new Color("#22C55E"), new Color("#34D399")
 const DOT_COLOR = Color.dynamic(new Color("#15803D"), new Color("#22C55E")); // puntito "ambos" — más oscuro que ACCENT_RACQUET para que no se pierda de chico
 const NUM_COLOR = Color.dynamic(new Color("#3C3C43", 0.58), new Color("#EBEBF5", 0.58));
 const WEEKDAY_COLOR = Color.dynamic(new Color("#3C3C43", 0.72), new Color("#EBEBF5", 0.72));
+const NOTE_HEIGHT = 11;
 // círculo del día de hoy: Color.dynamic queda "horneado" dentro de un
 // DrawContext (no se adapta solo como el resto de los colores del widget),
 // así que se resuelve una sola vez acá con el modo real del sistema —
@@ -96,11 +97,24 @@ function apiKey() {
 }
 
 // ================= FETCH =================
+function isValidHistory(days) {
+  return Array.isArray(days) && days.every(day =>
+    typeof day?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day.date)
+    && Number.isInteger(day.count) && day.count >= 0
+  );
+}
+
 async function fetchHeatmap(category) {
   const req = new Request(`${BASE_URL}/workouts/heatmap?category=${category}&days=32&key=${encodeURIComponent(apiKey())}`);
   req.timeoutInterval = 10;
-  const json = await req.loadJSON();
-  return json.data || [];
+  const json = await req.loadJSON().catch(() => {
+    throw new Error("No se pudo consultar el historial");
+  });
+  const status = req.response?.statusCode;
+  if (!(status >= 200 && status < 300) || !isValidHistory(json?.data)) {
+    throw new Error("Respuesta de historial inválida");
+  }
+  return json.data;
 }
 
 // ================= CACHE =================
@@ -121,18 +135,28 @@ function writeCache(strengthDays, racquetDays) {
 }
 
 async function loadMonthData() {
-  try {
-    const [strengthDays, racquetDays] = await Promise.all([
-      fetchHeatmap("strength"),
-      fetchHeatmap("racquet"),
-    ]);
-    writeCache(strengthDays, racquetDays);
-    return { strengthDays, racquetDays };
-  } catch (e) {
-    const cached = readCache();
-    if (cached) return cached;
-    throw e;
+  const [strength, racquet] = await Promise.allSettled([
+    fetchHeatmap("strength"),
+    fetchHeatmap("racquet"),
+  ]);
+  const cached = readCache();
+  const strengthDays = strength.status === "fulfilled" ? strength.value
+    : isValidHistory(cached?.strengthDays) ? cached.strengthDays : undefined;
+  const racquetDays = racquet.status === "fulfilled" ? racquet.value
+    : isValidHistory(cached?.racquetDays) ? cached.racquetDays : undefined;
+  if (!strengthDays && !racquetDays) throw new Error("Sin historial disponible");
+
+  if (strength.status === "fulfilled" || racquet.status === "fulfilled") {
+    try {
+      writeCache(strengthDays, racquetDays);
+    } catch {
+      // Una falla de almacenamiento no descarta datos válidos recién leídos.
+    }
   }
+  const notes = [];
+  if (strength.status === "rejected") notes.push(strengthDays ? "Fuerza: caché" : "Fuerza: sin datos");
+  if (racquet.status === "rejected") notes.push(racquetDays ? "Pádel: caché" : "Pádel: sin datos");
+  return { strengthDays: strengthDays ?? [], racquetDays: racquetDays ?? [], notes };
 }
 
 // ================= DATE HELPERS =================
@@ -259,7 +283,11 @@ const widget = new ListWidget();
 widget.setPadding(vPad, MIN_PAD, vPad, MIN_PAD);
 
 try {
-  const { strengthDays, racquetDays } = await loadMonthData();
+  const { strengthDays, racquetDays, notes } = await loadMonthData();
+  if (notes.length) {
+    const notePadding = Math.max(0, (CANVAS - gridHeight - NOTE_HEIGHT) / 2);
+    widget.setPadding(notePadding, MIN_PAD, notePadding, MIN_PAD);
+  }
   const strengthSet = new Set(strengthDays.filter(d => isCurrentMonth(d.date)).map(d => d.date));
   const racquetSet = new Set(racquetDays.filter(d => isCurrentMonth(d.date)).map(d => d.date));
 
@@ -377,6 +405,15 @@ try {
       }
     }
     if (r < rows - 1) widget.addSpacer(ROW_GAP);
+  }
+  if (notes.length) {
+    widget.addSpacer(1);
+    const note = widget.addText(notes.join(" · "));
+    note.font = Font.mediumSystemFont(8);
+    note.textColor = WEEKDAY_COLOR;
+    note.lineLimit = 1;
+    note.minimumScaleFactor = 0.85;
+    note.centerAlignText();
   }
 } catch (e) {
   const msg = widget.addText(String(e.message || e));

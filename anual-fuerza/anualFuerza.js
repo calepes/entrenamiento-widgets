@@ -73,13 +73,26 @@ function apiKey() {
 }
 
 // ================= FETCH =================
+function isValidHistory(days) {
+  return Array.isArray(days) && days.every(day =>
+    typeof day?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day.date)
+    && Number.isInteger(day.count) && day.count >= 0
+  );
+}
+
 async function fetchHeatmap() {
   // 400 y no 365: hay que cubrir desde el 1 de enero incluso estando a fin
   // de diciembre de un año bisiesto (366 días atrás), con margen
   const req = new Request(`${BASE_URL}/workouts/heatmap?category=${CATEGORY}&days=400&key=${encodeURIComponent(apiKey())}`);
   req.timeoutInterval = 10;
-  const json = await req.loadJSON();
-  return json.data || [];
+  const json = await req.loadJSON().catch(() => {
+    throw new Error("No se pudo consultar el historial");
+  });
+  const status = req.response?.statusCode;
+  if (!(status >= 200 && status < 300) || !isValidHistory(json?.data)) {
+    throw new Error("Respuesta de historial inválida");
+  }
+  return json.data;
 }
 
 // ================= CACHE =================
@@ -89,7 +102,8 @@ const cachePath = fm.joinPath(fm.documentsDirectory(), CACHE_FILE);
 function readCache() {
   if (!fm.fileExists(cachePath)) return null;
   try {
-    return JSON.parse(fm.readString(cachePath));
+    const days = JSON.parse(fm.readString(cachePath));
+    return isValidHistory(days) ? days : null;
   } catch {
     return null;
   }
