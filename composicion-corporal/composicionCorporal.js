@@ -103,8 +103,13 @@ function plotScale(points) {
   return { low: center - step, high: center + step };
 }
 
-function drawChart(palette, data, range, isCache) {
-  const width = 338, height = 158, scale = 3;
+function shortDate(date) {
+  const [, month, day] = date.split("-").map(Number);
+  return `${day} ${MONTHS[month - 1]}`;
+}
+
+function canvas(palette, width, height) {
+  const scale = 3;
   const ctx = new DrawContext();
   ctx.size = new Size(width * scale, height * scale);
   ctx.opaque = false;
@@ -131,16 +136,21 @@ function drawChart(palette, data, range, isCache) {
     ctx.strokePath();
   }
 
-  function dot(x, y, radius, tint, hollow = false) {
+  function dot(x, y, radius, tint, hollow = false, stroke = 0.7) {
     ctx.setFillColor(new Color(tint));
     ctx.fillEllipse(rect(x - radius, y - radius, radius * 2, radius * 2));
     if (hollow) {
-      const inner = radius - 0.7;
+      const inner = radius - stroke;
       ctx.setFillColor(new Color(palette.frame));
       ctx.fillEllipse(rect(x - inner, y - inner, inner * 2, inner * 2));
     }
   }
 
+  return { ctx, label, line, dot };
+}
+
+function drawChart(palette, data, range, isCache) {
+  const { ctx, label, line, dot } = canvas(palette, 338, 158);
   function segment(a, b, tint, dashed) {
     if (!dashed) return line(a.x, a.y, b.x, b.y, tint, 1.5);
     const dx = b.x - a.x, dy = b.y - a.y;
@@ -180,8 +190,7 @@ function drawChart(palette, data, range, isCache) {
   for (const date of [range.first, dayOffset(range.first, 30), range.last]) {
     const at = x(date);
     line(at, bottom, at, bottom + 3, palette.tick, 0.65);
-    const [, month, day] = date.split("-").map(Number);
-    label(`${day} ${MONTHS[month - 1]}`, at - 24, 138, 48, 8.8, palette.muted, "center");
+    label(shortDate(date), at - 24, 138, 48, 8.8, palette.muted, "center");
   }
 
   function series(points, axis, tint, dashed) {
@@ -199,21 +208,109 @@ function drawChart(palette, data, range, isCache) {
   return ctx.getImage();
 }
 
+const LARGE_LIGHT = { frame: "#FFFFFF", title: "#18181C", muted: "#63636C", grid: "#DADAE0", lean: "#00796E", fat: "#B34F05" };
+const LARGE_DARK = { frame: "#1C1C1E", title: "#F5F5F7", muted: "#B0B0B8", grid: "#404044", lean: "#57D9C6", fat: "#FFAB53" };
+
+function drawMetric(palette, points, range, tint) {
+  const { ctx, label, line, dot } = canvas(palette, 306, 92);
+  if (!points.length) {
+    label("Sin mediciones en los últimos 60 días", 0, 33, 306, 13, palette.muted, "center");
+    return ctx.getImage();
+  }
+
+  const { low, high } = plotScale(points);
+  const ticks = [high, (high + low) / 2, low].map(n => String(+n.toFixed(2)).replace(".", ","));
+  // Reserve the same space in both plots, including decimal tick labels.
+  const left = 4, right = 268, top = 8, bottom = 69;
+  ticks.forEach((tick, i) => {
+    const y = top + (bottom - top) * i / 2;
+    line(left, y, right, y, palette.grid, 0.5);
+    label(tick, right + 3, y - 7, 306 - right - 3, 11, palette.muted, "right");
+  });
+  label(shortDate(range.first), 0, 78, 60, 11, palette.muted);
+  label(shortDate(dayOffset(range.first, 30)), (left + right) / 2 - 30, 78, 60, 11, palette.muted, "center");
+  label(shortDate(range.last), right - 60, 78, 60, 11, palette.muted, "right");
+
+  const coords = points.map(p => ({
+    x: left + (right - left) * (Date.parse(p.date) - Date.parse(range.first)) / ((DAYS - 1) * DAY_MS),
+    y: bottom - (p.value - low) * (bottom - top) / (high - low),
+  }));
+  coords.forEach((p, i) => {
+    if (i) line(coords[i - 1].x, coords[i - 1].y, p.x, p.y, tint, 2);
+  });
+  coords.forEach((p, i) => {
+    const last = i === coords.length - 1;
+    dot(p.x, p.y, last ? 4 : 3.2, tint, !last, 1.6);
+  });
+  return ctx.getImage();
+}
+
+function buildLarge(widget, palette, data, range, isCache) {
+  widget.setPadding(16, 16, 16, 16);
+  function text(row, value, font, color) {
+    const item = row.addText(value);
+    item.font = font;
+    item.textColor = new Color(color);
+    item.lineLimit = 1;
+    item.minimumScaleFactor = 0.8;
+  }
+  function panel(title, points, unit, tint) {
+    const last = points[points.length - 1];
+    const header = widget.addStack();
+    header.layoutHorizontally();
+    header.centerAlignContent();
+    text(header, title, Font.semiboldSystemFont(15), tint);
+    header.addSpacer();
+    const date = last ? shortDate(last.date) : "60 días";
+    text(header, isCache ? "Caché · " + date : date, Font.systemFont(12), palette.muted);
+
+    const value = widget.addStack();
+    value.layoutHorizontally();
+    value.bottomAlignContent();
+    text(value, last ? last.value.toFixed(1).replace(".", ",") : "—", Font.boldSystemFont(28), palette.title);
+    if (last) {
+      value.addSpacer(5);
+      const suffix = value.addStack();
+      suffix.setPadding(0, 0, 3, 0);
+      text(suffix, unit, Font.semiboldSystemFont(16), palette.muted);
+    }
+    const chart = widget.addImage(drawMetric(palette, points, range, tint));
+    chart.imageSize = new Size(306, 92);
+    chart.applyFittingContentMode();
+    chart.centerAlignImage();
+  }
+
+  panel("Masa magra", data.lean, "kg", palette.lean);
+  widget.addSpacer();
+  const divider = widget.addStack();
+  divider.size = new Size(0, 0.7);
+  divider.backgroundColor = new Color(palette.grid);
+  divider.addSpacer();
+  widget.addSpacer();
+  panel("Grasa corporal", data.fat, "%", palette.fat);
+}
+
 // Ejecución en Scriptable
 const widget = new ListWidget();
-const palette = Device.isUsingDarkAppearance() ? DARK : LIGHT;
+const family = config.runsInWidget ? config.widgetFamily : "large";
+const dark = Device.isUsingDarkAppearance();
+const palette = family === "large" ? (dark ? LARGE_DARK : LARGE_LIGHT) : (dark ? DARK : LIGHT);
 widget.backgroundColor = new Color(palette.frame);
 widget.refreshAfterDate = new Date(Date.now() + 60 * 60 * 1000);
 try {
-  if (config.widgetFamily && config.widgetFamily !== "medium") throw new Error("Usa el tamaño mediano");
+  if (family !== "large" && family !== "medium") throw new Error("Usa el tamaño mediano o grande");
   const fm = FileManager.local();
   const range = windowDates(new Date());
   const path = fm.joinPath(fm.documentsDirectory(), CACHE_FILE);
   const { data, isCache } = await loadData(fm, path, range);
-  widget.setPadding(0, 0, 0, 0);
-  const chart = widget.addImage(drawChart(palette, data, range, isCache));
-  chart.imageSize = new Size(338, 158);
-  chart.centerAlignImage();
+  if (family === "large") {
+    buildLarge(widget, palette, data, range, isCache);
+  } else {
+    widget.setPadding(0, 0, 0, 0);
+    const chart = widget.addImage(drawChart(palette, data, range, isCache));
+    chart.imageSize = new Size(338, 158);
+    chart.centerAlignImage();
+  }
 } catch (error) {
   widget.setPadding(16, 16, 16, 16);
   const title = widget.addText("Composición corporal");
@@ -227,5 +324,5 @@ try {
   message.minimumScaleFactor = 0.8;
 }
 if (config.runsInWidget) Script.setWidget(widget);
-else await widget.presentMedium();
+else await widget.presentLarge();
 Script.complete();

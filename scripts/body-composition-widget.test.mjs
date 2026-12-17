@@ -110,3 +110,77 @@ test("distingue un fallo sin caché de una ventana válida vacía", async () => 
   corrupt = false;
   assert.deepEqual(plain(await h.loadData(fm, "/cache", range)), { data: { lean: [], fat: [] }, isCache: false });
 });
+
+async function render(family, rows, dark = false, cache = null) {
+  const texts = [], images = [];
+  let preview;
+  class Stack {
+    addStack() { return new Stack(); }
+    layoutHorizontally() {}
+    centerAlignContent() {}
+    bottomAlignContent() {}
+    setPadding() {}
+    addSpacer() {}
+    addText(s) { texts.push(s); return {}; }
+    addImage(image) { images.push(image); return { centerAlignImage() {}, applyFittingContentMode() {} }; }
+    async presentLarge() { preview = "large"; }
+    async presentMedium() { preview = "medium"; }
+  }
+  class DrawContext {
+    labels = [];
+    dots = [];
+    setFont() {} setTextColor() {} setStrokeColor() {} setFillColor() {}
+    setTextAlignedRight() {} setTextAlignedLeft() {} setTextAlignedCenter() {}
+    addPath() {} setLineWidth() {} strokePath() {}
+    drawTextInRect(s) { this.labels.push(s); }
+    fillEllipse({ x, w }) { this.dots.push(x + w / 2); }
+    getImage() { return this; }
+  }
+  const env = {
+    config: { widgetFamily: family, runsInWidget: !!family },
+    Date: class extends Date { constructor(value = stamp) { super(value); } },
+    Device: { isUsingDarkAppearance: () => dark },
+    Script: { setWidget() {}, complete() {} }, ListWidget: Stack,
+    DrawContext, Color: class {}, Path: class { move() {} addLine() {} },
+    Point: class {}, Size: class { constructor(w, h) { this.width = w; this.height = h; } },
+    Rect: class { constructor(x, y, w) { this.x = x; this.w = w; } },
+    Font: { systemFont() {}, boldSystemFont() {}, semiboldSystemFont() {} },
+    Keychain: { contains: () => !cache, get: () => "fixture" },
+    FileManager: { local: () => ({
+      joinPath() {}, documentsDirectory() {}, writeString() {},
+      fileExists: () => !!cache, readString: () => JSON.stringify(cache),
+    }) },
+    Request: class {
+      response = { statusCode: 200 };
+      async loadJSON() { return { data: rows, next_cursor: null }; }
+    },
+  };
+  await runInNewContext("(async () => {\n" + source + "\n})()", env);
+  return { texts, images, preview };
+}
+
+test("grande separa las escalas, alinea los días y muestra la fecha propia de cada serie", async () => {
+  const rows = [
+    measurement(lean, start, 59.1, "kg"), measurement(lean, day, 60.4, "kg"),
+    measurement(fat, start, 24.8, "%"), measurement(fat, "2026-12-10", 22.8, "%"),
+  ];
+  const { texts, images } = await render("large", rows);
+  assert.deepEqual(texts, ["Masa magra", "17 dic", "60,4", "kg", "Grasa corporal", "10 dic", "22,8", "%"]);
+  assert.equal(images.length, 2);
+  for (const chart of images) assert.deepEqual(chart.labels.slice(-3), ["19 oct", "18 nov", "17 dic"]);
+  assert.notDeepEqual(images[0].labels.slice(0, 3), images[1].labels.slice(0, 3));
+  assert.equal(images[0].dots[0], images[1].dots[0]);
+  assert.ok(images[0].dots.at(-1) > images[1].dots.at(-1));
+  const medium = await render("medium", rows);
+  assert.equal(medium.images.length, 1);
+  assert.ok(medium.images[0].labels.includes("60 días"));
+});
+
+test("la app abre en grande y distingue caché, lectura única y serie vacía", async () => {
+  const result = await render(null, [], true, { lean: [{ date: day, value: 61 }], fat: [] });
+  assert.equal(result.preview, "large");
+  assert.ok(result.texts.includes("Caché · 17 dic"));
+  assert.equal(result.images[0].dots.length, 1);
+  assert.ok(result.images[1].labels.includes("Sin mediciones en los últimos 60 días"));
+  assert.equal(result.images[1].dots.length, 0);
+});
