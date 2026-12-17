@@ -17,11 +17,11 @@ Por qué se abandonó el loader:
   - los widgets funcionan sin red gracias a su caché local, así que no se
     gana nada real con bajarlos por HTTP en cada corrida.
 
-Uso:  python3 scripts/deploy-icloud.py [--check]
+Uso:  python3 scripts/deploy-icloud.py [--check] [--only "Nombre.js"]
       --check  no escribe nada; solo informa si iCloud está al día
 """
 
-import sys
+import argparse
 import pathlib
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
@@ -42,6 +42,10 @@ WIDGETS = {
     "anual-padel/anualPadel.js": (
         "Año Padel.js",
         "// icon-color: green; icon-glyph: magic;",
+    ),
+    "composicion-corporal/composicionCorporal.js": (
+        "Composición corporal.js",
+        "// icon-color: teal; icon-glyph: chart-line;",
     ),
 }
 
@@ -68,7 +72,10 @@ def build(src_path: pathlib.Path, dst_path: pathlib.Path, default_icon: str) -> 
 
 
 def main() -> int:
-    check_only = "--check" in sys.argv
+    parser = argparse.ArgumentParser(description="Sincroniza los widgets de Scriptable en iCloud")
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--only", choices=[name for name, _ in WIDGETS.values()])
+    args = parser.parse_args()
 
     if not ICLOUD.is_dir():
         print(f"ERROR: no existe la carpeta de Scriptable en iCloud:\n  {ICLOUD}")
@@ -76,6 +83,8 @@ def main() -> int:
 
     stale = []
     for rel, (dst_name, default_icon) in WIDGETS.items():
+        if args.only and dst_name != args.only:
+            continue
         src = REPO / rel
         dst = ICLOUD / dst_name
         if not src.exists():
@@ -90,13 +99,13 @@ def main() -> int:
             continue
 
         stale.append(dst_name)
-        if check_only:
+        if args.check:
             print(f"  ! {dst_name} DESACTUALIZADO")
         else:
             dst.write_text(content)
             print(f"  → {dst_name} actualizado")
 
-    if check_only and stale:
+    if args.check and stale:
         print(f"\n{len(stale)} script(s) desactualizados. Correr sin --check para sincronizar.")
         return 1
 
