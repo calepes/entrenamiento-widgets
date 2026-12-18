@@ -1,8 +1,14 @@
-# Handoff — Widgets de entrenamiento (2026-07-28)
+# Widgets de entrenamiento y composición corporal
+
+## Guía vigente · 2026-12-18
+
+El [README](README.md) reúne los cuatro widgets y los comandos de prueba y sincronización. [Composición corporal](composicion-corporal/composicionCorporal.js) usa un único script para la vista grande de dos gráficas y la mediana de doble eje. Consulta el [historial de cambios](CHANGELOG.md) para ubicar ambas versiones.
+
+## Primera versión · cierre del 1 de agosto de 2026
+
+Las notas siguientes corresponden a los tres widgets originales. Las referencias al cargador remoto y a las tareas de instalación describen el proceso de ese momento.
 
 Contexto para retomar exactamente donde quedó la sesión. Plan completo: `docs/superpowers/plans/2026-07-28-entrenamiento-widgets.md` (16 tasks). Spec de diseño: `docs/superpowers/specs/2026-07-28-entrenamiento-widgets-design.md`.
-
-## Estado: CERRADO (2026-08-01). Tasks 1-16 completas — nada pendiente.
 
 ### Backend — deployado y verificado en producción
 - `health.carlos-cb4.workers.dev` (repo `Personal/Agents/Health/health-worker/`, ahora versionado en git — no lo estaba antes de esta sesión):
@@ -17,28 +23,9 @@ Repo nuevo: `https://github.com/calepes/entrenamiento-widgets` (público, patró
 - `anual-fuerza/` — heatmap semanal 52 semanas (grid 8×7), naranja, con indicador de caché (punto gris via `ctx.fillEllipse`, agregado en code review).
 - `anual-padel/` — igual, verde, mismo indicador de caché desde el arranque.
 
-## Pendiente — Task 15 (parte manual, solo Cal puede hacerla en su iPhone)
+## Instalación y verificación originales
 
-**Flujo de deploy (decisión de Cal, 2026-07-29): NO se usa el patrón loader.** Los widgets se escriben directo en la carpeta de Scriptable en iCloud desde Claude Code:
-
-```bash
-python3 scripts/deploy-icloud.py          # sincroniza los 3
-python3 scripts/deploy-icloud.py --check  # solo informa si hay algo desactualizado
-```
-
-El repo es la fuente de verdad; el script copia cada widget a su nombre en Scriptable (`Mes Combinado.js`, `Año Fuerza.js`, `Año Padel.js`) conservando el ícono que cada uno ya tenga en la app. Es idempotente. Se abandonó el patrón loader+eval porque la caché de `raw.githubusercontent.com` (max-age=300) hacía correr código viejo hasta 5 min tras un push, y porque `eval()` no admite top-level `await` — una capa extra que ya rompió una vez en producción. Los widgets igual funcionan sin red gracias a su caché local, así que no se perdía nada.
-
-1. **Guardar `HEALTH_API_KEY` en el Keychain del dispositivo** (una sola vez, script ad-hoc en Scriptable, correr y borrar):
-   ```javascript
-   Keychain.set("HEALTH_API_KEY", "EL_VALOR_REAL");
-   ```
-   (valor real en `~/.claude/secrets/apps.env` en la Mac)
-2. ~~Instalar los 3 loaders~~ — ya hecho, ver arriba.
-3. **Agregar los 3 widgets Small al home screen** (long-press → Editar → widget de Scriptable → elegir "Mes Combinado" / "Año Fuerza" / "Año Padel", tamaño Small).
-
-## Pendiente — Task 16: verificación final end-to-end
-
-Checklist completo en el plan (sección Task 16): confirmar contra el mockup aprobado, probar dark mode real del dispositivo, probar sin red (fallback a caché), sanity check contra Apple Salud para un día conocido.
+El despliegue de los tres widgets pequeños pasó a escribir los scripts directamente en la carpeta de Scriptable en iCloud. El [plan original](docs/superpowers/plans/2026-07-28-entrenamiento-widgets.md) conserva las comprobaciones de las tareas 15 y 16. Para publicar cambios hoy, sigue la [guía de sincronización](README.md#pruebas-y-sincronización).
 
 ## Gotchas descubiertos en esta sesión (no repetir el trabajo de encontrarlos)
 
